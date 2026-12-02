@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
+from sqlalchemy.dialects import postgresql
 
 import src.company as company_module
 from src.company import (
@@ -177,11 +178,9 @@ class FakeSession:
     async def scalar(self, statement):
         return self.cached
 
-    def add(self, obj) -> None:
-        self.added.append(obj)
-
-    async def flush(self) -> None:
-        pass
+    async def execute(self, statement) -> None:
+        # Кэш пишется upsert'ом: запоминаем значения из INSERT.
+        self.added.append(statement.compile(dialect=postgresql.dialect()).params)
 
 
 class FakeEgrul:
@@ -206,7 +205,8 @@ async def test_checker_looks_up_once_and_respects_budget(monkeypatch) -> None:
     found = await checker.check(session, "name:айтимус", employer="ООО Айтимус")
     assert found["status"] == FOUND and found["inn"] == "3906404216"
     assert egrul.queries == ["айтимус"]
-    assert session.added[0].key == "name:айтимус"
+    assert session.added[0]["key"] == "name:айтимус"
+    assert session.added[0]["inn"] == "3906404216"
 
     # бюджет кончился — без запроса, сведений нет
     assert await checker.check(FakeSession(), "name:другая", employer="Другая") is None

@@ -16,9 +16,10 @@ from sqlalchemy import select
 
 from src.bot.keyboards import preset_label
 from src.company import CompanyChecker
+from src.emoji import effect_id, em
 from src.excel_report import MSK, ReportRow, build_workbook, load_rows, make_row
 from src.parser import send_vacancy, vacancy_markup
-from src.reliability import CHECK, LEVEL_LABELS, RELIABLE, SUSPICIOUS
+from src.reliability import CHECK, LEVEL_ICONS, LEVEL_TEXT, RELIABLE, SUSPICIOUS
 from src.sources import SOURCE_LABELS
 from src.storage.db import get_session
 from src.storage.models import SearchPreset, User
@@ -62,7 +63,7 @@ def pick_top(rows: list[ReportRow], size: int = TOP_SIZE) -> list[ReportRow]:
 
 
 def format_header(rows: list[ReportRow], top: list[ReportRow], day: datetime) -> str:
-    lines = [f"🌙 <b>Итоги дня · {day:%d.%m}</b>"]
+    lines = [f"{em('🌙')} <b>Итоги дня · {day:%d.%m}</b>"]
     if not rows:
         lines.append("За сутки новых вакансий по твоим пресетам не нашлось.")
         return "\n".join(lines)
@@ -75,7 +76,7 @@ def format_header(rows: list[ReportRow], top: list[ReportRow], day: datetime) ->
     lines.append(f"За сутки найдено: {len(rows)} ({sources})")
     lines.append(
         " · ".join(
-            f"{LEVEL_LABELS[level]}: {levels.get(level, 0)}"
+            f"{em(LEVEL_ICONS[level])} {LEVEL_TEXT[level]}: {levels.get(level, 0)}"
             for level in (RELIABLE, CHECK, SUSPICIOUS)
         )
     )
@@ -93,7 +94,7 @@ def format_top_item(place: int, row: ReportRow) -> str:
     medal = MEDALS[place] if place < len(MEDALS) else "•"
     label = preset_label(preset.profession, preset.stack, preset.experience, preset.area)
     return render_card(
-        head=f"{medal} <b>{escape(label)}</b>",
+        head=f"{em(medal)} <b>{escape(label)}</b>",
         name=row.vacancy.name,
         employer=row.vacancy.employer,
         salary=row.salary,
@@ -141,7 +142,9 @@ async def send_digest(
 
     top = pick_top(rows)
     day = now.astimezone(MSK)
-    if not await send_vacancy(bot, chat_id, format_header(rows, top, day)):
+    # Полноэкранный эффект (только личные чаты) — если владелец выбрал его в /emoji.
+    effect = effect_id() if rows and chat_id > 0 else None
+    if not await send_vacancy(bot, chat_id, format_header(rows, top, day), effect=effect):
         return  # чат недоступен (бот заблокирован и т.п.) — дальше не пробуем
     for place, row in enumerate(top):
         await send_vacancy(

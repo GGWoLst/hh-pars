@@ -25,7 +25,7 @@ from src.reliability import (
 )
 from src.sources import SOURCE_LABELS, source_of
 from src.storage.models import FoundVacancy, SearchPreset, VacancyDecision, VacancyDetails
-from src.vacancy_card import company_text, rating_text
+from src.vacancy_card import company_text, rating_value
 
 # Москва живёт без перехода на летнее время — фиксированного смещения достаточно,
 # а системная база часовых поясов в slim-образе не нужна.
@@ -177,8 +177,8 @@ def build_workbook(rows: list[ReportRow]) -> bytes:
                 row.reliability.summary(),
                 vacancy.name,
                 vacancy.employer or "—",
-                rating_text(signals).removeprefix("⭐ ") if row.details else "—",
-                about.removeprefix("🏛 "),
+                rating_value(signals) if row.details else "—",
+                about,
                 row.salary or "—",
                 SOURCE_LABELS[row.source],
                 preset_label(

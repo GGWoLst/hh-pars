@@ -20,6 +20,8 @@ RELIABLE = "reliable"
 CHECK = "check"
 SUSPICIOUS = "suspicious"
 
+LEVEL_ICONS = {RELIABLE: "✅", CHECK: "⚠️", SUSPICIOUS: "❌"}
+LEVEL_TEXT = {RELIABLE: "надёжная", CHECK: "проверить", SUSPICIOUS: "подозрительная"}
 LEVEL_LABELS = {
     RELIABLE: "✅ надёжная",
     CHECK: "⚠️ проверить",

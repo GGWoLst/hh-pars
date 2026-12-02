@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from src.config import settings
 from src.sources import HABR, HH
@@ -289,20 +290,28 @@ class CompanyChecker:
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("ЕГРЮЛ: %s не проверена: %r", key, exc)
             return snapshot(cached)
+        except Exception:
+            # Неожиданный ответ ФНС не должен ронять проход парсера.
+            logger.exception("ЕГРЮЛ: %s — непонятный ответ", key)
+            return snapshot(cached)
         finally:
             self._last_lookup = time.monotonic()
 
         found = pick_company(rows, inn=inn, name=employer)
-        if cached is None:
-            cached = CompanyCheck(key=key)
-            session.add(cached)
-        cached.status = found["status"]
-        cached.inn = found.get("inn")
-        cached.ogrn = found.get("ogrn")
-        cached.name = found.get("name")
-        cached.registered = found.get("registered")
-        cached.closed = found.get("closed")
-        cached.candidates = found.get("candidates", 0)
-        cached.checked_at = datetime.now(UTC)
-        await session.flush()
-        return snapshot(cached)
+        values = {
+            "status": found["status"],
+            "inn": found.get("inn"),
+            "ogrn": found.get("ogrn"),
+            "name": found.get("name"),
+            "registered": found.get("registered"),
+            "closed": found.get("closed"),
+            "candidates": found.get("candidates", 0),
+            "checked_at": datetime.now(UTC),
+        }
+        # Upsert, а не add: ту же компанию в это же время может записать другой проход
+        # (итоги дня, «Проверить сейчас») — уникальный key не должен ронять ни один из них.
+        statement = insert(CompanyCheck).values(key=key, **values)
+        await session.execute(
+            statement.on_conflict_do_update(index_elements=[CompanyCheck.key], set_=values)
+        )
+        return snapshot(CompanyCheck(key=key, **values))

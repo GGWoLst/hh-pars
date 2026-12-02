@@ -5,6 +5,8 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 
+from src.emoji import icon_button
+
 # code -> подпись
 PROFESSIONS = {
     "backend": "Backend-разработчик",
@@ -145,12 +147,8 @@ def decision_kb(found_vacancy_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(
-                    text="✅ Подтвердить", callback_data=f"apply:{found_vacancy_id}"
-                ),
-                InlineKeyboardButton(
-                    text="❌ Отклонить", callback_data=f"reject:{found_vacancy_id}"
-                ),
+                icon_button("✅", "Подтвердить", callback_data=f"apply:{found_vacancy_id}"),
+                icon_button("❌", "Отклонить", callback_data=f"reject:{found_vacancy_id}"),
             ]
         ]
     )

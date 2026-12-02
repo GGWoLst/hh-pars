@@ -75,6 +75,7 @@ async def test_send_vacancy_uses_html_parse_mode() -> None:
             "parse_mode": ParseMode.HTML,
             "reply_markup": None,
             "link_preview_options": None,
+            "message_effect_id": None,
         }
     ]
 

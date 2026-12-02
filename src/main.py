@@ -7,6 +7,8 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from src.bot.apply import router as apply_router
+from src.bot.emoji import load_custom_emoji
+from src.bot.emoji import router as emoji_router
 from src.bot.handlers import router as handlers_router
 from src.bot.presets import router as presets_router
 from src.bot.report import router as report_router
@@ -24,6 +26,7 @@ async def main() -> None:
         raise RuntimeError("TELEGRAM_BOT_TOKEN не задан в .env")
 
     await init_models()
+    await load_custom_emoji()
 
     proxy_url = settings.telegram_proxy_url
     session = AiohttpSession(proxy=proxy_url) if proxy_url else None
@@ -31,6 +34,7 @@ async def main() -> None:
     dp = Dispatcher(storage=MemoryStorage())
     # Первым: его FSM-шаги (cookies, письмо) должны перехватить текст владельца.
     dp.include_router(apply_router)
+    dp.include_router(emoji_router)
     dp.include_router(presets_router)
     dp.include_router(report_router)
     dp.include_router(handlers_router)

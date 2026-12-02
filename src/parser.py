@@ -6,7 +6,7 @@ from html import escape
 import httpx
 from aiogram import Bot
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramRetryAfter
 from aiogram.types import InlineKeyboardMarkup, LinkPreviewOptions
 from sqlalchemy import case, func, literal, select
 from sqlalchemy.orm import selectinload
@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 from src.bot.keyboards import decision_kb, habr_query_params, preset_label, preset_query_text
 from src.company import PRIVATE, CompanyChecker, company_key, is_private
 from src.config import settings
+from src.emoji import em, has_icons, plain_markup, strip_custom
 from src.getmatch_client import GetmatchClient
 from src.habr_client import HabrClient
 from src.hh_client import HHClient
@@ -55,7 +56,7 @@ def format_vacancy(item: dict, preset: SearchPreset) -> str:
     )
     label = preset_label(preset.profession, preset.stack, preset.experience, preset.area)
     return render_card(
-        head=f"🔎 <b>{escape(label)}</b>",
+        head=f"{em('🔎')} <b>{escape(label)}</b>",
         name=item["name"],
         employer=employer,
         salary=item.get("salary"),
@@ -82,15 +83,23 @@ async def send_vacancy(
     text: str,
     reply_markup: InlineKeyboardMarkup | None = None,
     preview_url: str | None = None,
+    effect: str | None = None,
 ) -> bool:
     """Отправляет сообщение о вакансии; ошибки Telegram не прерывают проход.
 
     Flood control пережидаем и пробуем снова, остальное (бот заблокирован, сбой сети) —
     в лог. Возвращает, ушло ли сообщение. preview_url — чью ссылку показать превью:
     в сообщении их несколько (отзывы, история компании), а превью нужно у вакансии.
+    effect — id полноэкранного эффекта сообщения (Telegram показывает их в личных чатах).
+
+    Анимированные эмодзи, иконки кнопок и эффект зависят от Premium владельца бота; не
+    принял их Telegram — сообщение уходит ещё раз обычными смайлами.
     """
     preview = LinkPreviewOptions(url=preview_url) if preview_url else None
-    for attempt in range(1, SEND_ATTEMPTS + 1):
+    fancy = effect is not None or text != strip_custom(text) or has_icons(reply_markup)
+    attempt = 0
+    while attempt < SEND_ATTEMPTS:
+        attempt += 1
         try:
             await bot.send_message(
                 chat_id,
@@ -98,12 +107,21 @@ async def send_vacancy(
                 parse_mode=ParseMode.HTML,
                 reply_markup=reply_markup,
                 link_preview_options=preview,
+                message_effect_id=effect,
             )
             return True
         except TelegramRetryAfter as exc:
             error: TelegramAPIError = exc
             if attempt < SEND_ATTEMPTS:
                 await asyncio.sleep(exc.retry_after)
+        except TelegramBadRequest as exc:
+            error = exc
+            if not fancy:
+                break
+            logger.warning("Telegram не принял анимированные эмодзи/эффект: %r", exc)
+            text, reply_markup, effect = strip_custom(text), plain_markup(reply_markup), None
+            fancy = False
+            attempt -= 1  # повтор без украшений — не в счёт попыток
         except TelegramAPIError as exc:
             error = exc
             break
@@ -310,7 +328,15 @@ async def check_new_vacancies_for_all_users(bot: Bot) -> None:
 
         async with VacancySources() as sources, CompanyChecker() as checker:
             for preset in presets:
-                new_items = await _find_new_vacancies(session, sources, preset, checker)
+                # Сбой одного пресета (БД, неожиданный ответ площадки) — не повод
+                # оставлять без проверки остальные. SAVEPOINT откатывает только этот
+                # пресет; полный rollback сбросил бы и уже загруженные пресеты.
+                try:
+                    async with session.begin_nested():
+                        new_items = await _find_new_vacancies(session, sources, preset, checker)
+                except Exception:
+                    logger.exception("Пресет %s не проверен", preset.id)
+                    continue
                 # Фиксируем найденное до рассылки и по каждому пресету: если проход
                 # оборвётся дальше, повторно эти вакансии никому не придут.
                 await session.commit()

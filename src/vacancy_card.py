@@ -1,24 +1,29 @@
-"""Сообщение о вакансии в Telegram (HTML): надёжность, оценка сотрудников, ЕГРЮЛ, ссылки."""
+"""Сообщение о вакансии в Telegram (HTML): надёжность, оценка сотрудников, ЕГРЮЛ, ссылки.
+
+Смайлы шаблона идут через em(): у владельца с Telegram Premium они анимированные
+(см. src/emoji.py).
+"""
 
 from html import escape
 
 from src.company import AMBIGUOUS, FOUND, NOT_FOUND, history_url, reviews_url
-from src.reliability import Reliability, company_age
+from src.emoji import em
+from src.reliability import LEVEL_ICONS, LEVEL_TEXT, Reliability, company_age
 from src.sources import SOURCE_LABELS
 
 
-def rating_text(signals: dict) -> str:
+def rating_value(signals: dict) -> str:
     """Средняя оценка компании сотрудниками — как её показывает площадка."""
     rating = signals.get("rating")
     if rating is None:
-        return "⭐ оценок нет"
+        return "оценок нет"
     reviews = signals.get("reviews")
     count = f" ({reviews:,} отз.)".replace(",", " ") if reviews else ""
-    return f"⭐ {rating:.1f}{count}"
+    return f"{rating:.1f}{count}"
 
 
 def company_text(company: dict | None) -> str | None:
-    """Строка о компании по ЕГРЮЛ; None — ещё не проверяли."""
+    """Строка о компании по ЕГРЮЛ (без смайла); None — ещё не проверяли."""
     if not company:
         return None
     status = company.get("status")
@@ -30,16 +35,16 @@ def company_text(company: dict | None) -> str | None:
             parts.append(f"в ЕГРЮЛ с {registered:%Y} г. ({company_age(registered)})")
         if company.get("closed"):
             parts.append(f"ликвидирована {company['closed']:%d.%m.%Y}")
-        return "🏛 " + " · ".join(parts)
+        return " · ".join(parts)
     if status == AMBIGUOUS:
         count = company.get("candidates", 0)
-        return f"🏛 ЕГРЮЛ: несколько компаний с таким названием ({count}), ИНН не ясен"
+        return f"ЕГРЮЛ: несколько компаний с таким названием ({count}), ИНН не ясен"
     if status == NOT_FOUND:
-        return "🏛 ЕГРЮЛ: по названию не найдена"
+        return "ЕГРЮЛ: по названию не найдена"
     return None
 
 
-def links_text(source: str, employer: str | None, signals: dict, company: dict | None) -> str:
+def links_html(source: str, employer: str | None, signals: dict, company: dict | None) -> str:
     links = []
     reviews = reviews_url(source, employer, signals)
     if reviews:
@@ -47,7 +52,11 @@ def links_text(source: str, employer: str | None, signals: dict, company: dict |
     history = history_url(employer, company)
     if history:
         links.append(f'<a href="{escape(history)}">история компании</a>')
-    return "📝 " + " · ".join(links) if links else ""
+    return " · ".join(links)
+
+
+def level_html(reliability: Reliability) -> str:
+    return f"{em(LEVEL_ICONS[reliability.level])} {LEVEL_TEXT[reliability.level]}"
 
 
 def render_card(
@@ -66,15 +75,18 @@ def render_card(
     """head — уже готовый HTML (метка пресета или место в топе)."""
     lines = [head, escape(name), escape(employer or "—")]
     if salary:
-        lines.append(f"💰 {escape(salary)}")
-    lines.append(f"🛡 {reliability.score}/100 {reliability.label} · {rating_text(signals)}")
+        lines.append(f"{em('💰')} {escape(salary)}")
+    lines.append(
+        f"{em('🛡')} {reliability.score}/100 {level_html(reliability)}"
+        f" · {em('⭐')} {escape(rating_value(signals))}"
+    )
     if reasons and reliability.reasons:
         lines.append(f"<i>{escape(reliability.summary(limit=4))}</i>")
     about = company_text(company)
     if about:
-        lines.append(escape(about))
-    links = links_text(source, employer, signals, company)
+        lines.append(f"{em('🏛')} {escape(about)}")
+    links = links_html(source, employer, signals, company)
     if links:
-        lines.append(links)
+        lines.append(f"{em('📝')} {links}")
     lines.append(f"{SOURCE_LABELS[source]}: {escape(url)}")
     return "\n".join(lines)

@@ -138,6 +138,18 @@ class CompanyCheck(Base):
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class CustomEmoji(Base):
+    """Анимированный эмодзи, выбранный владельцем в /emoji (см. src/emoji.py).
+
+    emoji — смайл из шаблона без U+FE0F (или «effect:digest» — эффект итогов дня).
+    """
+
+    __tablename__ = "custom_emoji"
+
+    emoji: Mapped[str] = mapped_column(String, primary_key=True)
+    custom_emoji_id: Mapped[str] = mapped_column(String)
+
+
 class AccountSession(Base):
     """Вход владельца на площадку для откликов: cookies браузерной сессии, зашифрованные."""
 

@@ -11,3 +11,7 @@ class PresetForm(StatesGroup):
 class ApplyForm(StatesGroup):
     cookies = State()  # ждём cookies площадки (в data — source)
     letter = State()  # ждём шаблон сопроводительного письма
+
+
+class EmojiForm(StatesGroup):
+    setup = State()  # ждём анимированные эмодзи / сообщение с эффектом
