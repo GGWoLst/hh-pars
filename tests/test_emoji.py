@@ -5,7 +5,9 @@ from aiogram.types import MessageEntity
 
 from src.bot.keyboards import decision_kb
 from src.emoji import (
+    DEFAULT_IDS,
     EFFECT_KEY,
+    SLOTS,
     effect_id,
     em,
     has_icons,
@@ -110,3 +112,12 @@ async def test_send_vacancy_plain_bad_request_is_not_retried() -> None:
     bot = FakeBot(TelegramBadRequest(method=METHOD, message="Bad Request: chat not found"))
     assert not await send_vacancy(bot, 1, "просто текст")
     assert len(bot.calls) == 1
+
+
+def test_default_ids_cover_slots_and_effect() -> None:
+    assert set(DEFAULT_IDS) - {EFFECT_KEY} <= set(SLOTS)
+    assert all(value.isdigit() for value in DEFAULT_IDS.values())
+    set_ids(DEFAULT_IDS)
+    assert em("⚠️").startswith('<tg-emoji emoji-id="5379748062124056162">')
+    assert em("❌") == "❌"
+    assert effect_id() == DEFAULT_IDS[EFFECT_KEY]

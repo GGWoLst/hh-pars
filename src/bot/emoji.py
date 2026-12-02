@@ -17,7 +17,16 @@ from sqlalchemy.dialects.postgresql import insert
 
 from src.bot.states import EmojiForm
 from src.config import settings
-from src.emoji import EFFECT_KEY, SLOTS, current, em, parse_setup, set_ids, strip_custom
+from src.emoji import (
+    DEFAULT_IDS,
+    EFFECT_KEY,
+    SLOTS,
+    current,
+    em,
+    parse_setup,
+    set_ids,
+    strip_custom,
+)
 from src.storage.db import get_session
 from src.storage.models import CustomEmoji
 
@@ -30,9 +39,9 @@ router.message.filter(lambda message: settings.is_owner(message.from_user.id))
 async def load_custom_emoji() -> None:
     async with get_session() as session:
         rows = (await session.execute(select(CustomEmoji))).scalars().all()
-    set_ids({row.emoji: row.custom_emoji_id for row in rows})
-    if rows:
-        logger.info("Анимированные эмодзи: настроено %d", len(rows))
+    # Выбор владельца поверх встроенного набора.
+    set_ids({**DEFAULT_IDS, **{row.emoji: row.custom_emoji_id for row in rows}})
+    logger.info("Анимированные эмодзи: встроенных %d, своих %d", len(DEFAULT_IDS), len(rows))
 
 
 def slots_text() -> str:
@@ -51,7 +60,7 @@ def slots_text() -> str:
         "Итоги дня с полноэкранным эффектом: отправьте это сообщение с эффектом"
         " (долгое нажатие на кнопку отправки).",
         "",
-        "/emoji_reset — вернуть обычные смайлы.",
+        "/emoji_reset — вернуть встроенный набор.",
     ]
     return "\n".join(lines)
 
@@ -82,9 +91,9 @@ async def emoji_reset(message: Message, state: FSMContext) -> None:
     async with get_session() as session:
         await session.execute(delete(CustomEmoji))
         await session.commit()
-    set_ids({})
+    set_ids(DEFAULT_IDS)
     await state.clear()
-    await message.answer("Вернул обычные смайлы и убрал эффект.")
+    await _answer(message, f"Вернул встроенный набор: {' '.join(em(key) for key in SLOTS)}")
 
 
 # Без анимированных эмодзи и эффекта сообщение уходит дальше (кнопки меню работают).
