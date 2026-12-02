@@ -136,6 +136,7 @@ def parse_vacancy(raw: dict) -> dict | None:
         "signals": {
             "registered": bool(company.get("ogrn") or company.get("inn")),
             "hr_agency": bool(company.get("hr-agency")),
+            "inn": str(company["inn"]) if company.get("inn") else None,
         },
         "source": TRUDVSEM,
     }

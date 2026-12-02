@@ -7,19 +7,22 @@ import httpx
 from aiogram import Bot
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
-from aiogram.types import InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardMarkup, LinkPreviewOptions
 from sqlalchemy import case, func, literal, select
 from sqlalchemy.orm import selectinload
 
 from src.bot.keyboards import decision_kb, habr_query_params, preset_label, preset_query_text
+from src.company import PRIVATE, CompanyChecker, company_key, is_private
 from src.config import settings
 from src.getmatch_client import GetmatchClient
 from src.habr_client import HabrClient
 from src.hh_client import HHClient
+from src.reliability import assess
 from src.sources import GETMATCH, HABR, HH, SOURCE_LABELS, TRUDVSEM, source_of
 from src.storage.db import get_session
 from src.storage.models import FoundVacancy, SearchPreset, VacancyDetails
 from src.trudvsem_client import TrudvsemClient
+from src.vacancy_card import render_card
 
 logger = logging.getLogger(__name__)
 
@@ -32,14 +35,36 @@ SEND_ATTEMPTS = 3
 
 
 def format_vacancy(item: dict, preset: SearchPreset) -> str:
-    """Текст сообщения о вакансии в HTML-разметке Telegram (отправлять через send_vacancy)."""
-    employer = (item.get("employer") or {}).get("name") or "—"
+    """Текст сообщения о вакансии в HTML-разметке Telegram (отправлять через send_vacancy).
+
+    item["company"] — сведения ЕГРЮЛ, если компанию успели проверить (см. src/company.py).
+    """
+    employer = (item.get("employer") or {}).get("name")
+    signals = item.get("signals") or {}
+    company = item.get("company")
+    reliability = assess(
+        name=item["name"],
+        employer=employer,
+        source=item["source"],
+        salary_from=item.get("salary_from"),
+        salary_to=item.get("salary_to"),
+        has_salary=bool(item.get("salary")),
+        signals=signals,
+        experience=preset.experience,
+        company=company,
+    )
     label = preset_label(preset.profession, preset.stack, preset.experience, preset.area)
-    lines = [f"🔎 <b>{escape(label)}</b>", escape(item["name"]), escape(employer)]
-    if item.get("salary"):
-        lines.append(f"💰 {escape(item['salary'])}")
-    lines.append(f"{SOURCE_LABELS[item['source']]}: {escape(item['alternate_url'])}")
-    return "\n".join(lines)
+    return render_card(
+        head=f"🔎 <b>{escape(label)}</b>",
+        name=item["name"],
+        employer=employer,
+        salary=item.get("salary"),
+        url=item["alternate_url"],
+        source=item["source"],
+        signals=signals,
+        company=company,
+        reliability=reliability,
+    )
 
 
 # Новая вакансия: как пришла с площадки (для текста) и запись в БД (её id — в кнопках).
@@ -52,17 +77,27 @@ def vacancy_markup(preset: SearchPreset, record: FoundVacancy) -> InlineKeyboard
 
 
 async def send_vacancy(
-    bot: Bot, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None
+    bot: Bot,
+    chat_id: int,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+    preview_url: str | None = None,
 ) -> bool:
     """Отправляет сообщение о вакансии; ошибки Telegram не прерывают проход.
 
     Flood control пережидаем и пробуем снова, остальное (бот заблокирован, сбой сети) —
-    в лог. Возвращает, ушло ли сообщение.
+    в лог. Возвращает, ушло ли сообщение. preview_url — чью ссылку показать превью:
+    в сообщении их несколько (отзывы, история компании), а превью нужно у вакансии.
     """
+    preview = LinkPreviewOptions(url=preview_url) if preview_url else None
     for attempt in range(1, SEND_ATTEMPTS + 1):
         try:
             await bot.send_message(
-                chat_id, text, parse_mode=ParseMode.HTML, reply_markup=reply_markup
+                chat_id,
+                text,
+                parse_mode=ParseMode.HTML,
+                reply_markup=reply_markup,
+                link_preview_options=preview,
             )
             return True
         except TelegramRetryAfter as exc:
@@ -165,7 +200,7 @@ async def _sources_seen(session, preset_id: int) -> set[str]:
 
 
 async def _find_new_vacancies(
-    session, sources: VacancySources, preset: SearchPreset
+    session, sources: VacancySources, preset: SearchPreset, checker: CompanyChecker
 ) -> list[NewVacancy]:
     """Тянет вакансии по пресету, сохраняет новые и возвращает те, о которых надо сообщить."""
     items = await sources.fetch(preset)
@@ -197,6 +232,7 @@ async def _find_new_vacancies(
     # У нового пресета истории нет — ему присылаем всё, как раньше.
     seen_sources = await _sources_seen(session, preset.id)
     silent: dict[str, int] = {}
+    private = 0
 
     new_items = []
     for item in items:
@@ -205,12 +241,29 @@ async def _find_new_vacancies(
 
         source = item["source"]
         employer = (item.get("employer") or {}).get("name")
+        signals = item.get("signals") or {}
+        inn = signals.get("inn")
+        if is_private(employer, inn):
+            private += 1  # частники — мимо: не сохраняем и не присылаем
+            continue
         key = _dedup_key(item["name"], employer)
         seen_on = sources_by_key.setdefault(key, set()) if key is not None else set()
         if seen_on - {source}:
             continue  # эту вакансию уже прислали с другой площадки
         seen_on.add(source)
         known_ids.add(item["id"])
+
+        # Первую выдачу новой площадки в ЕГРЮЛ не проверяем: запросов мало, они нужнее
+        # вакансиям, которые уйдут в чат. Её проверят итоги дня.
+        is_silent = bool(seen_sources) and source not in seen_sources
+        company_id = company_key(employer, inn)
+        company = await checker.check(
+            session, company_id, employer=employer, inn=inn, lookup=not is_silent
+        )
+        if company is not None and company["status"] == PRIVATE:
+            private += 1
+            continue
+        item["company"] = company
 
         record = FoundVacancy(
             preset_id=preset.id,
@@ -222,15 +275,17 @@ async def _find_new_vacancies(
                 salary=item.get("salary"),
                 salary_from=item.get("salary_from"),
                 salary_to=item.get("salary_to"),
-                signals=item.get("signals") or {},
+                signals={**signals, "company_key": company_id},
             ),
         )
         session.add(record)
-        if seen_sources and source not in seen_sources:
+        if is_silent:
             silent[source] = silent.get(source, 0) + 1
             continue
         new_items.append((item, record))
 
+    if private:
+        logger.info("Пресет %s: %d вакансий от частных лиц и ИП пропущено", preset.id, private)
     for source, count in silent.items():
         logger.info(
             "%s: пресет %s — первая выдача площадки, %d вакансий сохранено без рассылки",
@@ -253,9 +308,9 @@ async def check_new_vacancies_for_all_users(bot: Bot) -> None:
             )
         ).all()
 
-        async with VacancySources() as sources:
+        async with VacancySources() as sources, CompanyChecker() as checker:
             for preset in presets:
-                new_items = await _find_new_vacancies(session, sources, preset)
+                new_items = await _find_new_vacancies(session, sources, preset, checker)
                 # Фиксируем найденное до рассылки и по каждому пресету: если проход
                 # оборвётся дальше, повторно эти вакансии никому не придут.
                 await session.commit()
@@ -265,6 +320,7 @@ async def check_new_vacancies_for_all_users(bot: Bot) -> None:
                         preset.user.chat_id,
                         format_vacancy(item, preset),
                         reply_markup=vacancy_markup(preset, record),
+                        preview_url=item["alternate_url"],
                     )
 
     logger.info("Проверка вакансий по всем пресетам завершена")
@@ -284,9 +340,9 @@ async def check_new_vacancies_for_user(
         ).all()
 
         result: list[tuple[SearchPreset, list[NewVacancy]]] = []
-        async with VacancySources() as sources:
+        async with VacancySources() as sources, CompanyChecker() as checker:
             for preset in presets:
-                new_items = await _find_new_vacancies(session, sources, preset)
+                new_items = await _find_new_vacancies(session, sources, preset, checker)
                 result.append((preset, new_items))
 
         await session.commit()

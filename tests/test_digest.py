@@ -76,11 +76,22 @@ def test_header_without_vacancies() -> None:
 
 
 def test_top_item_escapes_html() -> None:
-    text = format_top_item(0, row(1, signals=VERIFIED, salary_to=150000))
-    assert text.startswith("🥇 <b>Python &lt;dev&gt; 1</b>")
-    assert "💰 до 150000 ₽" in text
-    assert "🛡 75/100 · ✅ надёжная: проверенный работодатель hh.ru; зарплата указана" in text
-    assert text.endswith("hh.ru: https://hh.ru/vacancy/1")
+    lines = format_top_item(0, row(1, signals=VERIFIED, salary_to=150000)).split("\n")
+    assert lines[:6] == [
+        "🥇 <b>Backend-разработчик · Python · Любой опыт · Москва</b>",
+        "Python &lt;dev&gt; 1",
+        "Acme",
+        "💰 до 150000 ₽",
+        "🛡 75/100 ✅ надёжная · ⭐ оценок нет",
+        "<i>проверенный работодатель hh.ru; зарплата указана</i>",
+    ]
+    assert lines[6].startswith('📝 <a href="https://hh.ru/employer/1">отзывы сотрудников</a>')
+    assert lines[-1] == "hh.ru: https://hh.ru/vacancy/1"
+
+
+def test_private_employers_are_dropped_from_rows() -> None:
+    assert row(1, employer="ИП Иванов Иван Иванович", signals={}).is_private
+    assert not row(2, signals=VERIFIED).is_private
 
 
 def test_workbook_has_reliability_columns() -> None:
@@ -91,5 +102,8 @@ def test_workbook_has_reliability_columns() -> None:
     first = [cell.value for cell in sheet[2]]
     assert first[0] == "2026-12-02 22:00"  # 19:00 UTC — это 22:00 МСК
     assert first[1:3] == [75, "✅ надёжная"]
-    assert sheet.cell(2, 11).hyperlink.target == "https://hh.ru/vacancy/1"
+    assert header[6:8] == ["Оценка сотрудников", "ЕГРЮЛ"]
+    assert first[7] == "не проверялась"
+    assert sheet.cell(2, 13).hyperlink.target == "https://hh.ru/employer/1"
+    assert sheet.cell(2, 15).hyperlink.target == "https://hh.ru/vacancy/1"
     assert sheet.cell(3, 3).value == "❌ подозрительная"

@@ -1,9 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -115,6 +116,26 @@ class VacancyDecision(Base):
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     vacancy: Mapped["FoundVacancy"] = relationship(back_populates="decision")
+
+
+class CompanyCheck(Base):
+    """Кэш проверки работодателя в ЕГРЮЛ (см. src/company.py).
+
+    key — «inn:<ИНН>», если площадка его дала, иначе «name:<нормализованное название>».
+    """
+
+    __tablename__ = "company_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String, unique=True)
+    status: Mapped[str] = mapped_column(String)  # found | ambiguous | not_found | private
+    inn: Mapped[str | None] = mapped_column(String, nullable=True)
+    ogrn: Mapped[str | None] = mapped_column(String, nullable=True)
+    name: Mapped[str | None] = mapped_column(String, nullable=True)
+    registered: Mapped[date | None] = mapped_column(Date, nullable=True)
+    closed: Mapped[date | None] = mapped_column(Date, nullable=True)  # дата ликвидации
+    candidates: Mapped[int] = mapped_column(Integer, default=0)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class AccountSession(Base):

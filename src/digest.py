@@ -15,18 +15,22 @@ from aiogram.types import BufferedInputFile
 from sqlalchemy import select
 
 from src.bot.keyboards import preset_label
-from src.excel_report import MSK, ReportRow, build_workbook, load_rows
+from src.company import CompanyChecker
+from src.excel_report import MSK, ReportRow, build_workbook, load_rows, make_row
 from src.parser import send_vacancy, vacancy_markup
 from src.reliability import CHECK, LEVEL_LABELS, RELIABLE, SUSPICIOUS
 from src.sources import SOURCE_LABELS
 from src.storage.db import get_session
 from src.storage.models import SearchPreset, User
+from src.vacancy_card import render_card
 
 logger = logging.getLogger(__name__)
 
 DIGEST_WINDOW = timedelta(days=1)
 TOP_SIZE = 3
 MEDALS = ("🥇", "🥈", "🥉")
+# Запросов в ЕГРЮЛ на все итоги дня: дозаполняем компании, до которых не дошли проходы.
+DIGEST_LOOKUPS = 10
 # Зарплата поднимает вакансию в топе, но не перевешивает надёжность: +1 за каждые
 # 20 000 ₽ верхней границы, не больше +15 (300 000 ₽ и выше).
 SALARY_STEP = 20_000
@@ -85,26 +89,55 @@ def format_header(rows: list[ReportRow], top: list[ReportRow], day: datetime) ->
 
 
 def format_top_item(place: int, row: ReportRow) -> str:
-    vacancy, reliability = row.vacancy, row.reliability
     preset = row.preset
-    lines = [f"{MEDALS[place] if place < len(MEDALS) else '•'} <b>{escape(vacancy.name)}</b>"]
-    lines.append(escape(vacancy.employer or "—"))
-    if row.salary:
-        lines.append(f"💰 {escape(row.salary)}")
-    why = reliability.summary(limit=3)
-    lines.append(
-        f"🛡 {reliability.score}/100 · {reliability.label}" + (f": {escape(why)}" if why else "")
-    )
+    medal = MEDALS[place] if place < len(MEDALS) else "•"
     label = preset_label(preset.profession, preset.stack, preset.experience, preset.area)
-    lines.append(f"🔎 {escape(label)}")
-    lines.append(f"{SOURCE_LABELS[row.source]}: {escape(vacancy.url)}")
-    return "\n".join(lines)
+    return render_card(
+        head=f"{medal} <b>{escape(label)}</b>",
+        name=row.vacancy.name,
+        employer=row.vacancy.employer,
+        salary=row.salary,
+        url=row.vacancy.url,
+        source=row.source,
+        signals=row.signals,
+        company=row.company,
+        reliability=row.reliability,
+        reasons=True,
+    )
 
 
-async def send_digest(bot: Bot, user_id: int, chat_id: int) -> None:
+async def check_companies(
+    session, rows: list[ReportRow], checker: CompanyChecker
+) -> list[ReportRow]:
+    """Дозапрашивает ЕГРЮЛ по ещё не проверенным компаниям — сначала у лучших вакансий.
+
+    Возвращает строки с обновлённой надёжностью, без частников.
+    """
+    known: dict[str, dict | None] = {}
+    result = []
+    for row in sorted(rows, key=rank, reverse=True):
+        key = row.company_key
+        if row.company is None and key:
+            if key not in known:
+                known[key] = await checker.check(
+                    session, key, employer=row.vacancy.employer, inn=row.signals.get("inn")
+                )
+            if known[key] is not None:
+                row = make_row(row.vacancy, row.preset, row.decision, row.details, known[key])
+        if not row.is_private:
+            result.append(row)
+    return result
+
+
+async def send_digest(
+    bot: Bot, user_id: int, chat_id: int, checker: CompanyChecker | None = None
+) -> None:
     now = datetime.now(UTC)
     async with get_session() as session:
         rows = unique_rows(await load_rows(session, user_id, now - DIGEST_WINDOW))
+        if checker is not None:
+            rows = await check_companies(session, rows, checker)
+            await session.commit()
 
     top = pick_top(rows)
     day = now.astimezone(MSK)
@@ -116,6 +149,7 @@ async def send_digest(bot: Bot, user_id: int, chat_id: int) -> None:
             chat_id,
             format_top_item(place, row),
             reply_markup=vacancy_markup(row.preset, row.vacancy),
+            preview_url=row.vacancy.url,
         )
     if not rows:
         return
@@ -145,10 +179,11 @@ async def send_daily_digest(bot: Bot) -> None:
             )
         ).all()
 
-    for user in users:
-        try:
-            await send_digest(bot, user.id, user.chat_id)
-        except Exception:
-            logger.exception("Итоги дня для пользователя %s не собраны", user.id)
+    async with CompanyChecker(budget=DIGEST_LOOKUPS) as checker:
+        for user in users:
+            try:
+                await send_digest(bot, user.id, user.chat_id, checker)
+            except Exception:
+                logger.exception("Итоги дня для пользователя %s не собраны", user.id)
 
     logger.info("Итоги дня разосланы: %d пользователей", len(users))

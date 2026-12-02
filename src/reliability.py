@@ -8,6 +8,7 @@ item["signals"], в БД они лежат в vacancy_details. Балл счит
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
 
 from src.sources import GETMATCH, HABR, HH, TRUDVSEM
 
@@ -30,6 +31,9 @@ MIN_REVIEWS = 5
 # «Без опыта» и столько на руки — типичная приманка.
 NO_EXPERIENCE_SALARY_CAP = 200_000
 SALARY_SANITY_CAP = 1_500_000
+# Сколько лет компании в ЕГРЮЛ считается «давно» и что — «только что».
+OLD_COMPANY_YEARS = 3
+NEW_COMPANY_DAYS = 365
 
 # Слова из названий вакансий-ловушек: «заработок», МЛМ, «работа на дому», вложения.
 SCAM_PATTERNS: tuple[tuple[str, str], ...] = (
@@ -82,6 +86,46 @@ def _rating_points(rating: float | None, reviews: int | None) -> tuple[int, str 
     return 0, about
 
 
+def years_word(years: int) -> str:
+    if years % 10 == 1 and years % 100 != 11:
+        return "год"
+    if years % 10 in (2, 3, 4) and years % 100 not in (12, 13, 14):
+        return "года"
+    return "лет"
+
+
+def company_age(registered: date, today: date | None = None) -> str:
+    today = today or date.today()
+    years = (today - registered).days // 365
+    if years < 1:
+        months = max((today - registered).days // 30, 0)
+        return f"{months} мес."
+    return f"{years} {years_word(years)}"
+
+
+def _company_points(company: dict | None, today: date | None) -> tuple[int, str | None]:
+    """Баллы за данные ЕГРЮЛ: возраст и статус компании."""
+    if not company or company.get("status") != "found":
+        return 0, None
+    if company.get("closed"):
+        return -40, f"компания ликвидирована {company['closed']:%d.%m.%Y}"
+    registered = company.get("registered")
+    if registered is None:
+        return 0, None
+    today = today or date.today()
+    age = company_age(registered, today)
+    days = (today - registered).days
+    if company.get("by", "inn") == "name":
+        # Совпадение только по названию: маленький плюс за возраст, без штрафов.
+        about = f"в ЕГРЮЛ с {registered:%Y} г. ({age}), по названию"
+        return (5, about) if days >= OLD_COMPANY_YEARS * 365 else (0, about)
+    if days >= OLD_COMPANY_YEARS * 365:
+        return 10, f"в ЕГРЮЛ с {registered:%Y} г. ({age})"
+    if days < NEW_COMPANY_DAYS:
+        return -15, f"компания зарегистрирована {age} назад"
+    return 0, f"в ЕГРЮЛ с {registered:%Y} г. ({age})"
+
+
 def assess(
     *,
     name: str,
@@ -92,6 +136,8 @@ def assess(
     has_salary: bool | None = None,
     signals: dict | None = None,
     experience: str | None = None,
+    company: dict | None = None,
+    today: date | None = None,
 ) -> Reliability:
     """Оценка вакансии. signals=None — о вакансии нет данных площадки (найдена до проверок)."""
     points = BASE_SCORE
@@ -132,12 +178,15 @@ def assess(
         if signals.get("hr_agency"):
             add(-5, "кадровое агентство")
 
-    delta, reason = _rating_points(signals.get("rating"), signals.get("reviews"))
-    if reason is not None:
-        if delta:
-            add(delta, reason)
-        else:
-            plus.append(reason)
+    for delta, reason in (
+        _rating_points(signals.get("rating"), signals.get("reviews")),
+        _company_points(company, today),
+    ):
+        if reason is not None:
+            if delta:
+                add(delta, reason)
+            else:
+                plus.append(reason)
 
     top_salary = max(salary_from or 0, salary_to or 0)
     if has_salary is None:
@@ -174,10 +223,13 @@ def assess_details(
     source: str,
     details,
     experience: str | None,
+    company: dict | None = None,
 ) -> Reliability:
     """assess() по записи VacancyDetails из БД (или её отсутствию)."""
     if details is None:
-        return assess(name=name, employer=employer, source=source, experience=experience)
+        return assess(
+            name=name, employer=employer, source=source, experience=experience, company=company
+        )
     return assess(
         name=name,
         employer=employer,
@@ -187,4 +239,5 @@ def assess_details(
         has_salary=bool(details.salary),
         signals=details.signals or {},
         experience=experience,
+        company=company,
     )

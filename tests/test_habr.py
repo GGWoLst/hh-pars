@@ -56,7 +56,7 @@ def test_parse_vacancy() -> None:
         "salary": None,  # прогноз Хабра (predictedSalary) за зарплату не выдаём
         "salary_from": None,
         "salary_to": None,
-        "signals": {"accredited": False, "remote": False},
+        "signals": {"accredited": False, "remote": False, "company_href": None},
         "source": HABR,
     }
 
@@ -70,7 +70,12 @@ def test_parse_vacancy_reliability_signals() -> None:
     }
     item = parse_vacancy(raw)
     assert (item["salary_from"], item["salary_to"]) == (200000, 300000)
-    assert item["signals"] == {"accredited": True, "remote": True, "rating": 4.6}
+    assert item["signals"] == {
+        "accredited": True,
+        "remote": True,
+        "company_href": None,
+        "rating": 4.6,
+    }
 
 
 def test_parse_vacancy_with_salary_and_without_company() -> None:

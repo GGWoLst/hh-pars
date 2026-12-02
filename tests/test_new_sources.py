@@ -96,7 +96,7 @@ def test_parse_trudvsem() -> None:
         "salary": "от 100 000 ₽",
         "salary_from": 100000,
         "salary_to": None,
-        "signals": {"registered": True, "hr_agency": False},
+        "signals": {"registered": True, "hr_agency": False, "inn": "3665812625"},
         "source": TRUDVSEM,
     }
     assert parse_trudvsem({"id": "x", "job-name": "без ссылки"}) is None
@@ -158,7 +158,11 @@ def test_parse_getmatch() -> None:
     assert item["alternate_url"] == "https://getmatch.ru/vacancies/37230-backend"
     assert item["salary"] == "100 000 — 200 000 ₽/мес на руки"
     assert (item["salary_from"], item["salary_to"]) == (100000, 200000)
-    assert item["signals"] == {"incognito": False, "company_page": True}
+    assert item["signals"] == {
+        "incognito": False,
+        "company_page": True,
+        "company_url": "/companies/pblePmQA-flant",
+    }
 
     hidden = parse_getmatch({**GETMATCH_RAW, "incognito_publication": True, "salary_hidden": True})
     assert hidden["employer"] == {"name": None}

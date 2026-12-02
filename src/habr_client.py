@@ -64,6 +64,7 @@ def parse_vacancy(raw: dict) -> dict | None:
     signals = {
         "accredited": bool(company.get("accredited")),
         "remote": bool(raw.get("remoteWork")),
+        "company_href": company.get("href"),  # /companies/<alias>: оценки сотрудников
     }
     rating = company.get("rating")
     if isinstance(rating, int | float):

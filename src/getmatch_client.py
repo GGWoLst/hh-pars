@@ -163,6 +163,10 @@ def parse_vacancy(raw: dict) -> dict | None:
         "salary": salary,
         "salary_from": salary_from,
         "salary_to": salary_to,
-        "signals": {"incognito": incognito, "company_page": bool(company.get("url"))},
+        "signals": {
+            "incognito": incognito,
+            "company_page": bool(company.get("url")),
+            "company_url": None if incognito else company.get("url"),
+        },
         "source": GETMATCH,
     }

@@ -3,6 +3,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 
 from src.bot.keyboards import MAIN_MENU_CHECK_NOW, main_menu_kb
+from src.company import CompanyChecker
 from src.config import settings
 from src.digest import send_digest
 from src.parser import (
@@ -54,6 +55,7 @@ async def cmd_check_now(message: Message) -> None:
                 message.chat.id,
                 format_vacancy(item, preset),
                 reply_markup=vacancy_markup(preset, record),
+                preview_url=item["alternate_url"],
             )
 
     if not found_any:
@@ -63,4 +65,5 @@ async def cmd_check_now(message: Message) -> None:
 @router.message(Command("digest"))
 async def cmd_digest(message: Message) -> None:
     """Итоги дня прямо сейчас — те же, что приходят по расписанию."""
-    await send_digest(message.bot, message.from_user.id, message.chat.id)
+    async with CompanyChecker() as checker:
+        await send_digest(message.bot, message.from_user.id, message.chat.id, checker)

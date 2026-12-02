@@ -1,3 +1,5 @@
+from datetime import date
+
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.methods import SendMessage
@@ -29,20 +31,58 @@ def test_format_vacancy_escapes_html_from_sites() -> None:
         "alternate_url": "https://hh.ru/vacancy/1",
         "source": "hh",
     }
-    assert format_vacancy(item, PRESET) == (
-        "🔎 <b>Backend-разработчик · C++ · Любой опыт · Москва</b>\n"
-        "C++ &lt;Senior&gt; &amp; Lead\n"
-        "Рога &amp; Копыта\n"
-        "hh.ru: https://hh.ru/vacancy/1"
-    )
+    lines = format_vacancy(item, PRESET).split("\n")
+    assert lines[:4] == [
+        "🔎 <b>Backend-разработчик · C++ · Любой опыт · Москва</b>",
+        "C++ &lt;Senior&gt; &amp; Lead",
+        "Рога &amp; Копыта",
+        "🛡 30/100 ❌ подозрительная · ⭐ оценок нет",
+    ]
+    assert lines[4].startswith('📝 <a href="https://hh.ru/employers_list?query=')
+    assert '&amp;areaId=113">отзывы сотрудников</a>' in lines[4]
+    assert lines[-1] == "hh.ru: https://hh.ru/vacancy/1"
+
+
+def test_format_vacancy_shows_rating_registry_and_links() -> None:
+    item = {
+        "id": "1",
+        "name": "Python",
+        "employer": {"name": "Флант"},
+        "alternate_url": "https://hh.ru/vacancy/1",
+        "salary": "от 200 000 ₽",
+        "salary_from": 200000,
+        "signals": {"verified": True, "employer_id": "5", "rating": 4.34, "reviews": 1234},
+        "company": {"status": "found", "inn": "7723661439", "registered": date(2008, 5, 13)},
+        "source": "hh",
+    }
+    text = format_vacancy(item, PRESET)
+    assert "💰 от 200 000 ₽" in text
+    assert "/100 ✅ надёжная · ⭐ 4.3 (1 234 отз.)" in text
+    assert "🏛 ИНН 7723661439 · в ЕГРЮЛ с 2008 г." in text
+    assert (
+        '📝 <a href="https://hh.ru/employer/5">отзывы сотрудников</a> · '
+        '<a href="https://checko.ru/search?query=7723661439">история компании</a>'
+    ) in text
 
 
 async def test_send_vacancy_uses_html_parse_mode() -> None:
     bot = FakeBot()
     assert await send_vacancy(bot, 42, "<b>x</b>") is True
     assert bot.calls == [
-        {"chat_id": 42, "text": "<b>x</b>", "parse_mode": ParseMode.HTML, "reply_markup": None}
+        {
+            "chat_id": 42,
+            "text": "<b>x</b>",
+            "parse_mode": ParseMode.HTML,
+            "reply_markup": None,
+            "link_preview_options": None,
+        }
     ]
+
+
+async def test_send_vacancy_previews_the_vacancy_link() -> None:
+    bot = FakeBot()
+    await send_vacancy(bot, 42, "x", preview_url="https://hh.ru/vacancy/1")
+    assert bot.calls[0]["link_preview_options"].url == "https://hh.ru/vacancy/1"
 
 
 async def test_owner_gets_decision_buttons(monkeypatch) -> None:
