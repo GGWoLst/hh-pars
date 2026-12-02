@@ -11,6 +11,7 @@ from src.bot.handlers import router as handlers_router
 from src.bot.presets import router as presets_router
 from src.bot.report import router as report_router
 from src.config import settings
+from src.digest import send_daily_digest
 from src.parser import check_new_vacancies_for_all_users
 from src.storage.db import init_models
 
@@ -41,6 +42,25 @@ async def main() -> None:
         minutes=settings.parse_interval_minutes,
         args=[bot],
     )
+    if settings.daily_digest_enabled:
+        hour, minute = settings.daily_digest_at()
+        scheduler.add_job(
+            send_daily_digest,
+            "cron",
+            hour=hour,
+            minute=minute,
+            timezone=settings.daily_digest_timezone,
+            args=[bot],
+            # Бот перезапускался ровно в это время — догоняем, но не позже чем через час.
+            misfire_grace_time=3600,
+            coalesce=True,
+        )
+        logger.info(
+            "Итоги дня: каждый день в %02d:%02d (%s)",
+            hour,
+            minute,
+            settings.daily_digest_timezone,
+        )
     scheduler.start()
 
     logger.info("Бот запущен")

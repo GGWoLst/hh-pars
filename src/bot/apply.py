@@ -40,7 +40,7 @@ from src.apply.hh import HHAccount, Resume
 from src.bot.keyboards import MAIN_MENU_APPLY, MAIN_MENU_LABELS, cancel_kb
 from src.bot.states import ApplyForm
 from src.config import settings
-from src.sources import HABR, HABR_ID_PREFIX, HH, SOURCE_LABELS, source_of
+from src.sources import APPLY_SOURCES, HABR, HABR_ID_PREFIX, HH, SOURCE_LABELS, source_of
 from src.storage.db import get_session
 from src.storage.models import AccountSession, ApplySettings, FoundVacancy, User, VacancyDecision
 
@@ -476,6 +476,22 @@ async def _apply(callback: CallbackQuery, found_id: int) -> None:
             return
 
         source = source_of(vacancy.vacancy_id)
+        if source not in APPLY_SOURCES:
+            # getmatch, «Работа России»: откликов от имени владельца бот там не делает.
+            session.add(
+                VacancyDecision(
+                    found_vacancy_id=vacancy.id, status="manual", detail="площадка без откликов"
+                )
+            )
+            await session.commit()
+            await callback.answer()
+            await _mark_message(
+                callback,
+                f"✋ {SOURCE_LABELS[source]}: откликнуться на сайте — {vacancy.url}",
+                final=True,
+            )
+            return
+
         account = await _account(session, user_id, source)
         if account is None:
             await callback.answer(

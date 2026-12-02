@@ -1,10 +1,12 @@
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -73,6 +75,28 @@ class FoundVacancy(Base):
     decision: Mapped["VacancyDecision | None"] = relationship(
         back_populates="vacancy", cascade="all, delete-orphan", uselist=False
     )
+    details: Mapped["VacancyDetails | None"] = relationship(
+        back_populates="vacancy", cascade="all, delete-orphan", uselist=False
+    )
+
+
+class VacancyDetails(Base):
+    """Зарплата и признаки работодателя с площадки — для проверки надёжности и топа дня.
+
+    Отдельная таблица по той же причине, что и vacancy_decisions (create_all не делает
+    ALTER). У вакансий, найденных до её появления, записи нет.
+    """
+
+    __tablename__ = "vacancy_details"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    found_vacancy_id: Mapped[int] = mapped_column(ForeignKey("found_vacancies.id"), unique=True)
+    salary: Mapped[str | None] = mapped_column(String, nullable=True)  # как на площадке
+    salary_from: Mapped[int | None] = mapped_column(Integer, nullable=True)  # ₽, для ранжирования
+    salary_to: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    signals: Mapped[dict] = mapped_column(JSON, default=dict)  # см. src/reliability.py
+
+    vacancy: Mapped["FoundVacancy"] = relationship(back_populates="details")
 
 
 class VacancyDecision(Base):

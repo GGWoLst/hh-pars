@@ -1,9 +1,10 @@
 from aiogram import Router
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 
 from src.bot.keyboards import MAIN_MENU_CHECK_NOW, main_menu_kb
 from src.config import settings
+from src.digest import send_digest
 from src.parser import (
     check_new_vacancies_for_user,
     format_vacancy,
@@ -25,9 +26,11 @@ async def cmd_start(message: Message) -> None:
             await session.commit()
 
     await message.answer(
-        "Привет! Я бот-парсер вакансий hh.ru и Хабр Карьеры.\n\n"
+        "Привет! Я бот-парсер вакансий: hh.ru, Хабр Карьера, getmatch и «Работа России».\n\n"
         "Заведи пресет мониторинга (профессия, стек, грейд, регион) — буду проверять "
-        "новые вакансии по нему и присылать сюда. Плюс можно выгрузить всё найденное в Excel.",
+        "новые вакансии по нему и присылать сюда. Каждый вечер в 23:00 по МСК — итоги дня: "
+        "топ-3 вакансии на просмотр и Excel со всем найденным и проверкой надёжности "
+        "(вручную — /digest). Выгрузить найденное за период — «📊 Отчёт Excel».",
         reply_markup=main_menu_kb(owner=settings.is_owner(message.from_user.id)),
     )
 
@@ -55,3 +58,9 @@ async def cmd_check_now(message: Message) -> None:
 
     if not found_any:
         await message.answer("Новых вакансий по твоим пресетам не найдено.")
+
+
+@router.message(Command("digest"))
+async def cmd_digest(message: Message) -> None:
+    """Итоги дня прямо сейчас — те же, что приходят по расписанию."""
+    await send_digest(message.bot, message.from_user.id, message.chat.id)

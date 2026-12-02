@@ -54,8 +54,23 @@ def test_parse_vacancy() -> None:
         "employer": {"name": "ТЛ Групп"},
         "alternate_url": "https://career.habr.com/vacancies/1000170622",
         "salary": None,  # прогноз Хабра (predictedSalary) за зарплату не выдаём
+        "salary_from": None,
+        "salary_to": None,
+        "signals": {"accredited": False, "remote": False},
         "source": HABR,
     }
+
+
+def test_parse_vacancy_reliability_signals() -> None:
+    raw = {
+        **RAW_VACANCY,
+        "company": {"title": "Acme", "accredited": True, "rating": 4.6},
+        "salary": {"from": 200000, "to": 300000, "currency": "rur", "formatted": "от 200 000"},
+        "remoteWork": True,
+    }
+    item = parse_vacancy(raw)
+    assert (item["salary_from"], item["salary_to"]) == (200000, 300000)
+    assert item["signals"] == {"accredited": True, "remote": True, "rating": 4.6}
 
 
 def test_parse_vacancy_with_salary_and_without_company() -> None:

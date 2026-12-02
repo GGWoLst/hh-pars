@@ -17,6 +17,15 @@ class Settings(BaseSettings):
     # Хабр Карьера — второй источник вакансий. Ходит через тот же HH_PROXY_URL
     # и с тем же HH_USER_AGENT, что и hh.ru.
     habr_enabled: bool = True
+    # «Работа России» (opendata.trudvsem.ru) и getmatch.ru — тоже через HH_PROXY_URL.
+    trudvsem_enabled: bool = True
+    getmatch_enabled: bool = True
+
+    # Итоги дня: каждый день в это время (по МСК) — топ-3 вакансии на просмотр и Excel
+    # со всем найденным за сутки и проверкой надёжности.
+    daily_digest_enabled: bool = True
+    daily_digest_time: str = "23:00"
+    daily_digest_timezone: str = "Europe/Moscow"
 
     # Telegram
     telegram_bot_token: str = ""
@@ -48,6 +57,11 @@ class Settings(BaseSettings):
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     )
+
+    def daily_digest_at(self) -> tuple[int, int]:
+        """Час и минута итогов дня из DAILY_DIGEST_TIME («ЧЧ:ММ»)."""
+        hour, _, minute = self.daily_digest_time.strip().partition(":")
+        return int(hour), int(minute or 0)
 
     def is_owner(self, user_id: int) -> bool:
         return bool(self.owner_telegram_id) and user_id == self.owner_telegram_id

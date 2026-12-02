@@ -8,20 +8,22 @@ from aiogram import Bot
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from aiogram.types import InlineKeyboardMarkup
-from sqlalchemy import select
+from sqlalchemy import case, func, literal, select
 from sqlalchemy.orm import selectinload
 
 from src.bot.keyboards import decision_kb, habr_query_params, preset_label, preset_query_text
 from src.config import settings
+from src.getmatch_client import GetmatchClient
 from src.habr_client import HabrClient
 from src.hh_client import HHClient
-from src.sources import HABR, HABR_ID_PREFIX, HH, SOURCE_LABELS, source_of
+from src.sources import GETMATCH, HABR, HH, SOURCE_LABELS, TRUDVSEM, source_of
 from src.storage.db import get_session
-from src.storage.models import FoundVacancy, SearchPreset
+from src.storage.models import FoundVacancy, SearchPreset, VacancyDetails
+from src.trudvsem_client import TrudvsemClient
 
 logger = logging.getLogger(__name__)
 
-# Одна и та же вакансия часто висит и на hh.ru, и на Хабре — под разными id.
+# Одна и та же вакансия часто висит на нескольких площадках — под разными id.
 # Повтор с другой площадки узнаём по названию и компании среди найденного за этот срок.
 CROSS_SOURCE_WINDOW = timedelta(days=30)
 
@@ -81,38 +83,54 @@ class VacancySources:
     def __init__(self) -> None:
         self.hh = HHClient()
         self.habr = HabrClient() if settings.habr_enabled else None
+        self.trudvsem = TrudvsemClient() if settings.trudvsem_enabled else None
+        self.getmatch = GetmatchClient() if settings.getmatch_enabled else None
 
     async def __aenter__(self) -> "VacancySources":
         return self
 
     async def __aexit__(self, *exc_info) -> None:
-        await self.hh.close()
-        if self.habr is not None:
-            await self.habr.close()
+        for client in (self.hh, self.habr, self.trudvsem, self.getmatch):
+            if client is not None:
+                await client.close()
 
-    async def fetch(self, preset: SearchPreset) -> list[dict]:
-        """Вакансии по пресету со всех площадок; сбой одной не мешает остальным."""
-        items: list[dict] = []
-        try:
-            data = await self.hh.search_vacancies(
+    def _searches(self, preset: SearchPreset):
+        """(площадка, корутина поиска) для включённых площадок, где пресет искать можно."""
+        yield (
+            HH,
+            self.hh.search_vacancies(
                 text=preset_query_text(preset.profession, preset.stack),
                 area=preset.area,
                 experience=preset.experience,
-            )
-            items += data["items"]
-        except Exception as exc:
-            _log_source_error(HH, preset, exc)
-
+            ),
+        )
         if self.habr is not None:
             param_sets = habr_query_params(
                 preset.profession, preset.stack, preset.experience, preset.area
             )
             if param_sets:
-                try:
-                    items += (await self.habr.search_vacancies(param_sets))["items"]
-                except Exception as exc:
-                    _log_source_error(HABR, preset, exc)
+                yield HABR, self.habr.search_vacancies(param_sets)
+        if self.trudvsem is not None:
+            yield (
+                TRUDVSEM,
+                self.trudvsem.search_vacancies(preset.profession, preset.stack, preset.area),
+            )
+        if self.getmatch is not None:
+            yield (
+                GETMATCH,
+                self.getmatch.search_vacancies(
+                    preset.profession, preset.stack, preset.experience, preset.area
+                ),
+            )
 
+    async def fetch(self, preset: SearchPreset) -> list[dict]:
+        """Вакансии по пресету со всех площадок; сбой одной не мешает остальным."""
+        items: list[dict] = []
+        for source, search in self._searches(preset):
+            try:
+                items += (await search)["items"]
+            except Exception as exc:
+                _log_source_error(source, preset, exc)
         return items
 
 
@@ -135,12 +153,15 @@ def _dedup_key(name: str, employer: str | None) -> tuple[str, str] | None:
 
 
 async def _sources_seen(session, preset_id: int) -> set[str]:
-    """Площадки, с которых по пресету уже что-то находили."""
-    is_habr = FoundVacancy.vacancy_id.startswith(HABR_ID_PREFIX)
-    flags = await session.scalars(
-        select(is_habr).where(FoundVacancy.preset_id == preset_id).distinct()
+    """Площадки, с которых по пресету уже что-то находили (префикс id; без него — hh.ru)."""
+    vacancy_id = FoundVacancy.vacancy_id
+    source = case(
+        (vacancy_id.contains(":"), func.split_part(vacancy_id, ":", 1)), else_=literal(HH)
     )
-    return {HABR if flag else HH for flag in flags}
+    found = await session.scalars(
+        select(source).where(FoundVacancy.preset_id == preset_id).distinct()
+    )
+    return set(found)
 
 
 async def _find_new_vacancies(
@@ -197,6 +218,12 @@ async def _find_new_vacancies(
             name=item["name"],
             employer=employer,
             url=item["alternate_url"],
+            details=VacancyDetails(
+                salary=item.get("salary"),
+                salary_from=item.get("salary_from"),
+                salary_to=item.get("salary_to"),
+                signals=item.get("signals") or {},
+            ),
         )
         session.add(record)
         if seen_sources and source not in seen_sources:
